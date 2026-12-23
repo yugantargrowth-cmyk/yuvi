@@ -4,6 +4,7 @@
 
 import type { NormalizedLead, LeadTriage, KnowledgeNode, LeadTier } from "../types/sales";
 import { formatWhatsAppPhone } from "../outreach/hunterOutreach";
+import { getActiveBusinessConfig } from "../config/businessConfig";
 
 export interface TriageRuleset {
   version: string;
@@ -83,10 +84,32 @@ export function extractTriageRules(knowledgeNodes: KnowledgeNode[] = []): Triage
   return ruleset;
 }
 
+export function getActiveTriageRuleset(): TriageRuleset {
+  const cfg = getActiveBusinessConfig();
+  const criteria = cfg.rules.leadQualificationCriteria;
+  return {
+    version: cfg.version || "v2.0",
+    targetCategories:
+      criteria.targetIndustries.length > 0
+        ? criteria.targetIndustries.map((s) => s.toLowerCase())
+        : DEFAULT_TRIAGE_RULESET.targetCategories,
+    disqualificationBrands: Array.from(
+      new Set([
+        ...DEFAULT_TRIAGE_RULESET.disqualificationBrands,
+        ...criteria.disqualificationTriggers.map((s) => s.toLowerCase()),
+      ])
+    ),
+    priorityGeographies:
+      criteria.targetLocations.length > 0
+        ? criteria.targetLocations.map((s) => s.toLowerCase())
+        : DEFAULT_TRIAGE_RULESET.priorityGeographies,
+  };
+}
+
 /**
  * Triages a single lead and assigns a fit score (0-100), decision, and human-readable reasons.
  */
-export function triageLead(lead: NormalizedLead, ruleset: TriageRuleset = DEFAULT_TRIAGE_RULESET): LeadTriage {
+export function triageLead(lead: NormalizedLead, ruleset: TriageRuleset = getActiveTriageRuleset()): LeadTriage {
   const reasons: string[] = [];
   let fitScore = 0;
   let isDisqualified = false;

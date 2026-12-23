@@ -5,6 +5,7 @@
 import type { NormalizedLead, CommercialProposal, ProposalItem } from "../types/sales";
 import { analyzeLeadNeeds, type NeedsAnalysisResult } from "./needsAnalysisEngine";
 import { getUpiVpa } from "../finance/upiEngine";
+import { getActiveBusinessConfig } from "../config/businessConfig";
 
 export interface ComposedProposalOutput {
   proposal: CommercialProposal;
@@ -58,8 +59,15 @@ export function composeProposal(
   const analysis = analyzeLeadNeeds(lead);
   const pkg = analysis.prescribedPackage;
 
-  const gstEnabled = options.gstEnabled ?? false;
-  const gstRate = options.gstRate ?? 18;
+  const cfg = getActiveBusinessConfig();
+  const businessName = cfg.profile.businessName || "Yugantar Growth";
+  const founderName = options.founderName || cfg.profile.ownerName || "Shlok Pandya";
+  const founderFirst = founderName.split(" ")[0];
+  const businessCity = cfg.profile.location.city || "Ahmedabad";
+  const businessState = cfg.profile.location.state || "Gujarat";
+
+  const gstEnabled = options.gstEnabled ?? cfg.integrations.paymentConfig.gstEnabled ?? false;
+  const gstRate = options.gstRate ?? cfg.integrations.paymentConfig.gstRate ?? 18;
 
   const items: ProposalItem[] = pkg.items.map((it, idx) => ({
     id: `item_${idx + 1}`,
@@ -89,32 +97,31 @@ export function composeProposal(
   const primaryLeak = analysis.topLeaks[0]?.leak || "mobile load latency aur WhatsApp booking missing hai";
 
   const whatsappLines = [
-    `Namaste ${contactName}, Shlok from Yugantar Growth (Ahmedabad) here.`,
-    `Aapki website scan ki toh dekha: ${primaryLeak.slice(0, 110)}.`,
-    `Is wajah se high-intent commercial clients inquiry kiye bina bounce ho rahe hain.`,
-    `Humne 48-hour turn-around me isko sub-2s aur 1-click WhatsApp concierge se fix karne ka plan banaya hai.`,
+    `Namaste ${contactName}, ${founderFirst} from ${businessName} (${businessCity}) here.`,
+    `Aapki website/profile scan ki toh dekha: ${primaryLeak.slice(0, 110)}.`,
+    `Is wajah se high-intent prospects inquiry kiye bina bounce ho rahe hain.`,
+    `Humne ${pkg.name} (${pkg.timeline}) ke saath isko fix karne ka plan banaya hai.`,
     `1-page confidential roadmap PDF ready hai aapke liye.`,
     `Kya main yahan share kar sakta hoon?`,
   ];
   const whatsappHinglish = whatsappLines.join("\n");
 
   // Compose Cold Email
-  const coldEmailSubject = `Commercial Growth Diagnostic & 48h Roadmap: ${lead.companyName}`;
+  const coldEmailSubject = `${businessName} Diagnostic & ${pkg.timeline} Roadmap: ${lead.companyName}`;
   const coldEmailBody = `Dear ${lead.contactPerson || "Team " + lead.companyName},
 
-I reviewed ${lead.companyName}'s digital presence in ${lead.city || "Gujarat"} and identified two specific commercial revenue leaks:
+I reviewed ${lead.companyName}'s profile in ${lead.city || businessState} and identified two specific opportunities:
 
-1. ${analysis.topLeaks[0]?.leak || "Mobile load latency exceeds 2.0s."} (Evidence ID: ${analysis.topLeaks[0]?.evidenceId || "VERIFIED"})
+1. ${analysis.topLeaks[0]?.leak || "Mobile conversion latency."} (Evidence ID: ${analysis.topLeaks[0]?.evidenceId || "VERIFIED"})
 2. ${analysis.topLeaks[1]?.leak || "Lack of direct 1-click WhatsApp lead concierge."} (Evidence ID: ${analysis.topLeaks[1]?.evidenceId || "VERIFIED"})
 
-We put together a concise 1-page proposal (${pkg.name}) that addresses these bottlenecks within ${pkg.timeline} for ₹${totalAmount.toLocaleString("en-IN")}.
+We put together a concise 1-page proposal (${pkg.name}) that addresses these within ${pkg.timeline} for ₹${totalAmount.toLocaleString("en-IN")}.
 
 Are you available for a brief 5-minute call this Thursday at 3 PM?
 
 Best regards,
-Shlok Pandya
-Founder, Yugantar Growth (Ahmedabad)
-Phone: +91 98255 99887 | shlok@yugantargrowth.com`;
+${founderName}
+${businessName} (${businessCity})`;
 
   const proposal: CommercialProposal = {
     id: `prop_${Date.now()}`,
@@ -152,13 +159,15 @@ Phone: +91 98255 99887 | shlok@yugantargrowth.com`;
     },
   };
 
-  const upiVpa = getUpiVpa(options.upiVpa);
-  const founderName = options.founderName || "Shlok Pandya";
+  const upiVpa = getUpiVpa(options.upiVpa || cfg.integrations.paymentConfig.upiVpa);
 
   // Generate 1-Page Printable A4 HTML
   const printHtml = generatePrintableA4Html(proposal, analysis, advanceAmount, {
     founderName,
     upiVpa,
+    businessName,
+    businessTagline: cfg.profile.brandIdentity.tagline || "B2B Commercial Architecture & Revenue Systems",
+    businessLocation: `${businessCity}, ${businessState}`,
   });
 
   return {
@@ -182,10 +191,14 @@ export function generatePrintableA4Html(
   proposal: CommercialProposal,
   analysis: NeedsAnalysisResult,
   advanceAmount: number,
-  options?: { founderName?: string; upiVpa?: string } | string,
+  options?: { founderName?: string; upiVpa?: string; businessName?: string; businessTagline?: string; businessLocation?: string } | string,
 ): string {
+  const cfg = getActiveBusinessConfig();
   const upiVpa = typeof options === "string" ? options : getUpiVpa(options?.upiVpa);
-  const founderName = (typeof options === "object" && options?.founderName) || "Shlok Pandya";
+  const founderName = (typeof options === "object" && options?.founderName) || cfg.profile.ownerName || "Shlok Pandya";
+  const businessName = ((typeof options === "object" && options?.businessName) || cfg.profile.businessName || "Yugantar Growth").toUpperCase();
+  const businessTagline = (typeof options === "object" && options?.businessTagline) || cfg.profile.brandIdentity.tagline || "B2B Commercial Architecture & Revenue Systems";
+  const businessLocation = (typeof options === "object" && options?.businessLocation) || `${cfg.profile.location.city}, ${cfg.profile.location.state}`;
   const leaksHtml = analysis.topLeaks
     .map(
       (l, idx) => `
@@ -311,10 +324,10 @@ export function generatePrintableA4Html(
   <div class="page-container">
     <div class="header">
       <div>
-        <div class="brand-title">YUGANTAR GROWTH</div>
-        <div class="brand-tag">B2B Commercial Architecture & Revenue Systems</div>
+        <div class="brand-title">${businessName}</div>
+        <div class="brand-tag">${businessTagline}</div>
         <div style="font-size: 9px; color: ${YUGANTAR_THEME.slate}; margin-top: 3px;">
-          Founder: ${founderName} · Ahmedabad, Gujarat · UPI: <b>${upiVpa || "UPI not configured"}</b>
+          Founder: ${founderName} · ${businessLocation} · UPI: <b>${upiVpa || "UPI not configured"}</b>
         </div>
       </div>
       <div style="text-align: right;">

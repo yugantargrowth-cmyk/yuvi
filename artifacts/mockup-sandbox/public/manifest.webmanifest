@@ -1,7 +1,7 @@
 {
   "name": "YUVI - AI Business OS",
   "short_name": "YUVI",
-  "description": "YUVI - Yugantar Growth's AI business operating system",
+  "description": "YUVI - Universal AI Business Operating System",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

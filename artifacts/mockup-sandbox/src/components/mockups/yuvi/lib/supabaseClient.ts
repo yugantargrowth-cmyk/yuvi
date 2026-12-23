@@ -10,15 +10,28 @@ import type {
   AgentConfig,
   KnowledgeNode,
 } from "./types/sales";
+import { supabaseAuth, DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY } from "./supabaseAuth";
+export { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY };
+
+function getAuthHeaders(anonKey: string, extra: Record<string, string> = {}): Record<string, string> {
+  const session = supabaseAuth.getSession();
+  const token = session?.accessToken && session.expiresAt > Date.now() ? session.accessToken : anonKey;
+  return {
+    apikey: anonKey,
+    Authorization: `Bearer ${token}`,
+    ...extra,
+  };
+}
+
+function withOwnerId<T extends Record<string, any>>(payload: T): T & { owner_id?: string } {
+  const ownerId = supabaseAuth.getOwnerId();
+  return ownerId ? { ...payload, owner_id: ownerId } : payload;
+}
 
 export interface SupabaseConfig {
   url: string;
   anonKey: string;
 }
-
-export const DEFAULT_SUPABASE_URL = "https://alievzfakvarlnoqwnkp.supabase.co";
-export const DEFAULT_SUPABASE_ANON_KEY =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFsaWV2emZha3Zhcmxub3F3bmtwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTEzODA5MDIsImV4cCI6MjEwNjk1NjkwMn0.4R3W-y2o5995kbrZp02X7YY2LRMu_2H_A96GWGgm7gs";
 
 export interface SupabaseConnectionTestResult {
   ok: boolean;
@@ -61,11 +74,7 @@ export async function testSupabaseConnection(
 
     const res = await fetch(`${cleanUrl}/rest/v1/leads?select=count`, {
       method: "GET",
-      headers: {
-        apikey: cleanKey,
-        Authorization: `Bearer ${cleanKey}`,
-        Range: "0-0",
-      },
+      headers: getAuthHeaders(cleanKey, { Range: "0-0" }),
       signal: controller.signal,
     });
     clearTimeout(timeout);
@@ -131,10 +140,7 @@ export async function fetchLeadsFromSupabase(
   try {
     const res = await fetch(`${cleanUrl}/rest/v1/leads?select=*&order=created_at.desc`, {
       method: "GET",
-      headers: {
-        apikey: cleanKey,
-        Authorization: `Bearer ${cleanKey}`,
-      },
+      headers: getAuthHeaders(cleanKey),
     });
 
     if (!res.ok) {
@@ -186,7 +192,7 @@ export async function upsertLeadToSupabase(
   const cleanKey = anonKey.trim();
 
   try {
-    const payload = {
+    const payload = withOwnerId({
       id: lead.id,
       company_name: lead.companyName,
       contact_person: lead.contactPerson,
@@ -200,16 +206,14 @@ export async function upsertLeadToSupabase(
       status: lead.status,
       notes: lead.notes,
       updated_at: new Date().toISOString(),
-    };
+    });
 
     const res = await fetch(`${cleanUrl}/rest/v1/leads`, {
       method: "POST",
-      headers: {
-        apikey: cleanKey,
-        Authorization: `Bearer ${cleanKey}`,
+      headers: getAuthHeaders(cleanKey, {
         "Content-Type": "application/json",
         Prefer: "resolution=merge-duplicates,return=representation",
-      },
+      }),
       body: JSON.stringify(payload),
     });
 
@@ -238,10 +242,7 @@ export async function deleteLeadFromSupabase(
   try {
     const res = await fetch(`${cleanUrl}/rest/v1/leads?id=eq.${encodeURIComponent(leadId)}`, {
       method: "DELETE",
-      headers: {
-        apikey: cleanKey,
-        Authorization: `Bearer ${cleanKey}`,
-      },
+      headers: getAuthHeaders(cleanKey),
     });
 
     return { ok: res.ok };
@@ -280,7 +281,7 @@ export async function syncLeadsWithSupabase(
     const mergedLeads = Array.from(leadMap.values());
 
     // 3. Push all merged leads to Supabase in batches of 10
-    const payloads = mergedLeads.map(lead => ({
+    const payloads = mergedLeads.map(lead => withOwnerId({
       id: lead.id,
       company_name: lead.companyName,
       contact_person: lead.contactPerson || "",
@@ -299,12 +300,10 @@ export async function syncLeadsWithSupabase(
     if (payloads.length > 0) {
       await fetch(`${cleanUrl}/rest/v1/leads`, {
         method: "POST",
-        headers: {
-          apikey: cleanKey,
-          Authorization: `Bearer ${cleanKey}`,
+        headers: getAuthHeaders(cleanKey, {
           "Content-Type": "application/json",
           Prefer: "resolution=merge-duplicates,return=representation",
-        },
+        }),
         body: JSON.stringify(payloads),
       });
     }
@@ -338,7 +337,7 @@ export async function logEmployeeTaskToSupabase(
   const cleanKey = anonKey.trim();
 
   try {
-    const payload = {
+    const payload = withOwnerId({
       id: task.taskId,
       employee_id: task.employeeId,
       role: task.role,
@@ -357,16 +356,14 @@ export async function logEmployeeTaskToSupabase(
       completed_at: task.timestamps.completedAt || null,
       created_at: task.timestamps.createdAt,
       updated_at: new Date().toISOString(),
-    };
+    });
 
     await fetch(`${cleanUrl}/rest/v1/employee_tasks`, {
       method: "POST",
-      headers: {
-        apikey: cleanKey,
-        Authorization: `Bearer ${cleanKey}`,
+      headers: getAuthHeaders(cleanKey, {
         "Content-Type": "application/json",
         Prefer: "resolution=merge-duplicates",
-      },
+      }),
       body: JSON.stringify(payload),
     });
   } catch {
@@ -388,10 +385,7 @@ export async function syncClientAccountsWithSupabase(
   try {
     const res = await fetch(`${cleanUrl}/rest/v1/client_accounts?select=*`, {
       method: "GET",
-      headers: {
-        apikey: cleanKey,
-        Authorization: `Bearer ${cleanKey}`,
-      },
+      headers: getAuthHeaders(cleanKey),
     });
 
     let remoteClients: ClientAccount[] = [];
@@ -432,7 +426,7 @@ export async function syncClientAccountsWithSupabase(
     localClients.forEach(c => clientMap.set(c.id, c));
     const merged = Array.from(clientMap.values());
 
-    const payloads = merged.map(c => ({
+    const payloads = merged.map(c => withOwnerId({
       id: c.id,
       lead_id: c.leadId,
       company_name: c.companyName,
@@ -461,12 +455,10 @@ export async function syncClientAccountsWithSupabase(
     if (payloads.length > 0) {
       await fetch(`${cleanUrl}/rest/v1/client_accounts`, {
         method: "POST",
-        headers: {
-          apikey: cleanKey,
-          Authorization: `Bearer ${cleanKey}`,
+        headers: getAuthHeaders(cleanKey, {
           "Content-Type": "application/json",
           Prefer: "resolution=merge-duplicates",
-        },
+        }),
         body: JSON.stringify(payloads),
       }).catch(() => {});
     }
@@ -491,10 +483,7 @@ export async function syncProposalsWithSupabase(
   try {
     const res = await fetch(`${cleanUrl}/rest/v1/proposals?select=*`, {
       method: "GET",
-      headers: {
-        apikey: cleanKey,
-        Authorization: `Bearer ${cleanKey}`,
-      },
+      headers: getAuthHeaders(cleanKey),
     });
 
     let remote: CommercialProposal[] = [];
@@ -534,7 +523,7 @@ export async function syncProposalsWithSupabase(
     localProposals.forEach(p => propMap.set(p.id, p));
     const merged = Array.from(propMap.values());
 
-    const payloads = merged.map(p => ({
+    const payloads = merged.map(p => withOwnerId({
       id: p.id,
       lead_id: p.leadId,
       client_id: p.clientId,
@@ -563,12 +552,10 @@ export async function syncProposalsWithSupabase(
     if (payloads.length > 0) {
       await fetch(`${cleanUrl}/rest/v1/proposals`, {
         method: "POST",
-        headers: {
-          apikey: cleanKey,
-          Authorization: `Bearer ${cleanKey}`,
+        headers: getAuthHeaders(cleanKey, {
           "Content-Type": "application/json",
           Prefer: "resolution=merge-duplicates",
-        },
+        }),
         body: JSON.stringify(payloads),
       }).catch(() => {});
     }
@@ -593,10 +580,7 @@ export async function syncAgentConfigsWithSupabase(
   try {
     const res = await fetch(`${cleanUrl}/rest/v1/agent_configs?select=*`, {
       method: "GET",
-      headers: {
-        apikey: cleanKey,
-        Authorization: `Bearer ${cleanKey}`,
-      },
+      headers: getAuthHeaders(cleanKey),
     });
 
     let remote: AgentConfig[] = [];
@@ -628,7 +612,7 @@ export async function syncAgentConfigsWithSupabase(
     localConfigs.forEach(c => cfgMap.set(c.id, c));
     const merged = Array.from(cfgMap.values());
 
-    const payloads = merged.map(c => ({
+    const payloads = merged.map(c => withOwnerId({
       id: c.id,
       name: c.name,
       role: c.role,
@@ -649,12 +633,10 @@ export async function syncAgentConfigsWithSupabase(
     if (payloads.length > 0) {
       await fetch(`${cleanUrl}/rest/v1/agent_configs`, {
         method: "POST",
-        headers: {
-          apikey: cleanKey,
-          Authorization: `Bearer ${cleanKey}`,
+        headers: getAuthHeaders(cleanKey, {
           "Content-Type": "application/json",
           Prefer: "resolution=merge-duplicates",
-        },
+        }),
         body: JSON.stringify(payloads),
       }).catch(() => {});
     }
@@ -679,10 +661,7 @@ export async function syncKnowledgeNodesWithSupabase(
   try {
     const res = await fetch(`${cleanUrl}/rest/v1/knowledge_nodes?select=*`, {
       method: "GET",
-      headers: {
-        apikey: cleanKey,
-        Authorization: `Bearer ${cleanKey}`,
-      },
+      headers: getAuthHeaders(cleanKey),
     });
 
     let remote: KnowledgeNode[] = [];
@@ -705,7 +684,7 @@ export async function syncKnowledgeNodesWithSupabase(
     localNodes.forEach(n => nodeMap.set(n.id, n));
     const merged = Array.from(nodeMap.values());
 
-    const payloads = merged.map(n => ({
+    const payloads = merged.map(n => withOwnerId({
       id: n.id,
       title: n.title,
       category: n.category,
@@ -717,12 +696,10 @@ export async function syncKnowledgeNodesWithSupabase(
     if (payloads.length > 0) {
       await fetch(`${cleanUrl}/rest/v1/knowledge_nodes`, {
         method: "POST",
-        headers: {
-          apikey: cleanKey,
-          Authorization: `Bearer ${cleanKey}`,
+        headers: getAuthHeaders(cleanKey, {
           "Content-Type": "application/json",
           Prefer: "resolution=merge-duplicates",
-        },
+        }),
         body: JSON.stringify(payloads),
       }).catch(() => {});
     }

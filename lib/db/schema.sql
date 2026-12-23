@@ -1,6 +1,8 @@
 -- YUVI OS Production Supabase Schema with Owner Isolation & Row Level Security (RLS)
 -- All tables are strictly isolated to the authenticated owner: auth.uid()::text = owner_id OR service_role.
 
+CREATE EXTENSION IF NOT EXISTS vector;
+
 -- ====================================================================
 -- 1. CORE PIPELINE & CRM TABLES
 -- ====================================================================
@@ -441,11 +443,261 @@ ALTER TABLE crm_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE employee_tasks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE employee_memory ENABLE ROW LEVEL SECURITY;
 
+CREATE TABLE IF NOT EXISTS workspaces (
+  id text PRIMARY KEY,
+  owner_id text NOT NULL DEFAULT 'owner',
+  name text NOT NULL,
+  business_type text NOT NULL DEFAULT 'agency',
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  updated_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS business_configs (
+  id text PRIMARY KEY,
+  owner_id text NOT NULL DEFAULT 'owner',
+  workspace_id text NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  version text NOT NULL DEFAULT '2.0.0',
+  profile jsonb NOT NULL DEFAULT '{}'::jsonb,
+  rules jsonb NOT NULL DEFAULT '{}'::jsonb,
+  ai_config jsonb NOT NULL DEFAULT '{}'::jsonb,
+  integrations jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+ALTER TABLE workspaces ENABLE ROW LEVEL SECURITY;
+ALTER TABLE business_configs ENABLE ROW LEVEL SECURITY;
+
+-- ====================================================================
+-- 8. MULTI-TENANT SAAS FOUNDATION (TENANTS, USERS, MEMBERSHIPS, BILLING, RAG)
+-- ====================================================================
+
+CREATE TABLE IF NOT EXISTS tenants (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  slug text NOT NULL UNIQUE,
+  industry text NOT NULL DEFAULT 'smb',
+  status text NOT NULL DEFAULT 'ACTIVE', -- 'PENDING' | 'ACTIVE' | 'SUSPENDED'
+  plan_id text NOT NULL DEFAULT 'starter',
+  owner_user_id text NOT NULL,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  updated_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS platform_users (
+  id text PRIMARY KEY,
+  email text NOT NULL UNIQUE,
+  full_name text NOT NULL DEFAULT '',
+  is_super_admin boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'ACTIVE',
+  last_login_at timestamp with time zone,
+  created_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS tenant_memberships (
+  id text PRIMARY KEY,
+  tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  user_id text NOT NULL REFERENCES platform_users(id) ON DELETE CASCADE,
+  role text NOT NULL DEFAULT 'EMPLOYEE', -- 'BUSINESS_OWNER' | 'BUSINESS_MANAGER' | 'EMPLOYEE'
+  permissions jsonb NOT NULL DEFAULT '[]'::jsonb,
+  status text NOT NULL DEFAULT 'ACTIVE',
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  UNIQUE(tenant_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS invitations (
+  id text PRIMARY KEY,
+  tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  email text NOT NULL,
+  role text NOT NULL DEFAULT 'EMPLOYEE',
+  permissions jsonb NOT NULL DEFAULT '[]'::jsonb,
+  invite_token text NOT NULL UNIQUE,
+  invited_by text NOT NULL,
+  status text NOT NULL DEFAULT 'PENDING',
+  expires_at timestamp with time zone NOT NULL,
+  created_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id text PRIMARY KEY,
+  actor_user_id text NOT NULL,
+  actor_email text NOT NULL,
+  actor_role text NOT NULL,
+  action text NOT NULL,
+  target_tenant_id text,
+  target_resource_id text,
+  outcome text NOT NULL DEFAULT 'ALLOWED',
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS subscription_plans (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  monthly_price_inr numeric NOT NULL DEFAULT 0,
+  annual_price_inr numeric NOT NULL DEFAULT 0,
+  trial_days integer NOT NULL DEFAULT 14,
+  limits jsonb NOT NULL DEFAULT '{}'::jsonb,
+  enabled_features jsonb NOT NULL DEFAULT '[]'::jsonb,
+  active boolean NOT NULL DEFAULT true,
+  updated_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS tenant_subscriptions (
+  id text PRIMARY KEY,
+  tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  plan_id text NOT NULL REFERENCES subscription_plans(id),
+  billing_cycle text NOT NULL DEFAULT 'monthly',
+  status text NOT NULL DEFAULT 'TRIALING', -- 'TRIALING' | 'ACTIVE' | 'PAST_DUE' | 'GRACE' | 'CANCELED' | 'SUSPENDED'
+  provider text NOT NULL DEFAULT 'razorpay',
+  provider_subscription_id text,
+  mode text NOT NULL DEFAULT 'test', -- 'test' | 'live'
+  current_period_end timestamp with time zone NOT NULL,
+  grace_until timestamp with time zone,
+  updated_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS usage_records (
+  id text PRIMARY KEY,
+  tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  metric text NOT NULL, -- 'ai_tokens' | 'leads' | 'knowledge_docs' | 'outreach_msgs'
+  quantity numeric NOT NULL DEFAULT 0,
+  cost_inr numeric NOT NULL DEFAULT 0,
+  recorded_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS knowledge_documents (
+  id text PRIMARY KEY,
+  tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  owner_id text NOT NULL DEFAULT 'owner',
+  title text NOT NULL,
+  filename text NOT NULL,
+  mime_type text NOT NULL,
+  checksum_sha256 text NOT NULL,
+  kind text NOT NULL DEFAULT 'general_business',
+  category text NOT NULL DEFAULT 'general',
+  status text NOT NULL DEFAULT 'indexed',
+  version integer NOT NULL DEFAULT 1,
+  chunk_count integer NOT NULL DEFAULT 0,
+  source_url text,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  updated_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS knowledge_chunks (
+  id text PRIMARY KEY,
+  tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  document_id text NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+  chunk_index integer NOT NULL,
+  content text NOT NULL,
+  embedding jsonb,
+  embedding_vec vector(1536),
+  fts_vector tsvector GENERATED ALWAYS AS (to_tsvector('english', coalesce(content, ''))) STORED,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_tenant ON knowledge_chunks(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_fts ON knowledge_chunks USING gin(fts_vector);
+
+CREATE OR REPLACE FUNCTION match_knowledge_chunks(
+  query_embedding vector(1536),
+  p_tenant_id text,
+  match_threshold float DEFAULT 0.4,
+  match_count int DEFAULT 10,
+  filter_kind text DEFAULT NULL
+)
+RETURNS TABLE (
+  id text,
+  document_id text,
+  content text,
+  similarity float,
+  metadata jsonb
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  RETURN QUERY
+  SELECT
+    kc.id,
+    kc.document_id,
+    kc.content,
+    1 - (kc.embedding_vec <=> query_embedding) AS similarity,
+    kc.metadata
+  FROM knowledge_chunks kc
+  JOIN knowledge_documents kd ON kd.id = kc.document_id
+  WHERE kc.tenant_id = p_tenant_id
+    AND kd.tenant_id = p_tenant_id
+    AND kd.status = 'indexed'
+    AND kc.embedding_vec IS NOT NULL
+    AND (filter_kind IS NULL OR kd.kind = filter_kind)
+    AND (1 - (kc.embedding_vec <=> query_embedding)) >= match_threshold
+  ORDER BY kc.embedding_vec <=> query_embedding
+  LIMIT match_count;
+END;
+$$;
+
+CREATE TABLE IF NOT EXISTS tenant_skills (
+  id text PRIMARY KEY,
+  tenant_id text NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  skill_id text NOT NULL,
+  name text NOT NULL,
+  version text NOT NULL DEFAULT '1.0.0',
+  enabled boolean NOT NULL DEFAULT true,
+  config jsonb NOT NULL DEFAULT '{}'::jsonb,
+  updated_at timestamp with time zone NOT NULL DEFAULT now(),
+  UNIQUE(tenant_id, skill_id)
+);
+
+ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenant_memberships ENABLE ROW LEVEL SECURITY;
+ALTER TABLE invitations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE subscription_plans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenant_subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE usage_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE knowledge_documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE knowledge_chunks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenant_skills ENABLE ROW LEVEL SECURITY;
+
+DO $$
+DECLARE
+  t text;
+  tenant_tables text[] := ARRAY[
+    'tenant_memberships', 'invitations', 'tenant_subscriptions',
+    'usage_records', 'knowledge_documents', 'knowledge_chunks', 'tenant_skills'
+  ];
+BEGIN
+  FOREACH t IN ARRAY tenant_tables LOOP
+    EXECUTE format('DROP POLICY IF EXISTS "Tenant membership isolation" ON %I;', t);
+    EXECUTE format(
+      'CREATE POLICY "Tenant membership isolation" ON %I FOR ALL
+       USING (
+         tenant_id IN (
+           SELECT tenant_id FROM tenant_memberships
+           WHERE user_id = auth.uid()::text AND status = ''ACTIVE''
+         )
+         OR auth.role() = ''service_role''
+       )
+       WITH CHECK (
+         tenant_id IN (
+           SELECT tenant_id FROM tenant_memberships
+           WHERE user_id = auth.uid()::text AND status = ''ACTIVE''
+         )
+         OR auth.role() = ''service_role''
+       );',
+      t
+    );
+  END LOOP;
+END $$;
+
 -- Helper macro: owner isolation policy
 DO $$
 DECLARE
   t text;
   tables text[] := ARRAY[
+    'workspaces', 'business_configs',
     'leads', 'lead_triage', 'sprint_runs', 'research_jobs', 'evidence',
     'research_memory', 'lead_audits', 'lead_qualifications', 'outreach_drafts',
     'outreach_steps', 'replies', 'opt_outs', 'approvals', 'proposals',

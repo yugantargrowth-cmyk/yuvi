@@ -1,0 +1,18 @@
+name: Scheduled Lead Research Worker
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  research:
+    name: Run Queued Research
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call Research Cron Route
+        run: |
+          TARGET_URL="${{ secrets.APP_URL || 'https://yuvi-nine.vercel.app' }}"
+          echo "Triggering research queue on ${TARGET_URL}/api/cron/research"
+          curl -f -sS -X GET "${TARGET_URL}/api/cron/research" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"

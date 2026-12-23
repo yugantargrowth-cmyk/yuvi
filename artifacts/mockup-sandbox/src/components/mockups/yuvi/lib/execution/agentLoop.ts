@@ -6,6 +6,10 @@
 import { TOOL_REGISTRY, type ToolExecutionContext, type AgentToolDefinition } from "./toolRegistry";
 import { emit } from "../eventBus";
 import { completeWithGroq } from "../groq";
+import { getActiveBusinessConfig } from "../config/businessConfig";
+import { assertTenantAccess, type IdentityContext } from "../auth/rbacEngine";
+import { hybridRetrieveForTenant, type HybridRagResult } from "../knowledge/knowledgeEngine";
+import { sanitizeObjectSecrets, sanitizeSecretString, tenantIdempotency } from "../security/victorSecurity";
 
 export interface AgentPlanStep {
   stepIndex: number;
@@ -42,6 +46,7 @@ export interface AgentLoopResult {
   recordsModified: number;
   success: boolean;
   durationMs: number;
+  ragCitations?: HybridRagResult[];
 }
 
 /**
@@ -74,7 +79,7 @@ function createPlanFromRequest(request: string, context: ToolExecutionContext): 
       steps.push({
         stepIndex: 2,
         toolName: "analyze_needs",
-        rationale: "Rank revenue leaks and map to tailored Yugantar Growth service package.",
+        rationale: `Rank revenue leaks and map to tailored ${getActiveBusinessConfig().profile.businessName} service package.`,
         params: { leadId: targetLead.id },
         status: "PENDING",
         isConsequential: false,
@@ -127,7 +132,7 @@ function createPlanFromRequest(request: string, context: ToolExecutionContext): 
       niche = "Salons & Luxury Spas";
     }
 
-    let location = "Ahmedabad";
+    let location = getActiveBusinessConfig().profile.location.city || "Ahmedabad";
     if (reqLower.includes("sg highway")) location = "SG Highway, Ahmedabad";
     else if (reqLower.includes("bodakdev")) location = "Bodakdev, Ahmedabad";
     else if (reqLower.includes("prahlad nagar")) location = "Prahlad Nagar, Ahmedabad";
@@ -278,13 +283,60 @@ export async function runAgentLoop(
   options: {
     personalityPrompt?: string;
     modelId?: string;
+    identity?: IdentityContext | null;
+    tenantId?: string;
+    idempotencyKey?: string;
     onStepUpdate?: (step: AgentPlanStep) => void;
   } = {}
 ): Promise<AgentLoopResult> {
   const startTime = performance.now();
   const requestId = `loop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const activeConfig = getActiveBusinessConfig();
+  const effectiveTenantId = options.tenantId || activeConfig.workspaceId;
 
-  emit("agent.loop_start", { requestId, request });
+  // Idempotency guard (Victor pattern)
+  if (options.idempotencyKey) {
+    const idem = tenantIdempotency.begin(effectiveTenantId, options.idempotencyKey, { request });
+    if (!idem.allowed) {
+      if (idem.isCached && idem.cachedResult) {
+        return idem.cachedResult as AgentLoopResult;
+      }
+      return {
+        requestId,
+        originalRequest: request,
+        understoodIntent: "Blocked duplicate/conflicting execution",
+        plan: [],
+        receipts: [],
+        report: idem.reason || "Idempotency check blocked execution.",
+        recordsModified: 0,
+        success: false,
+        durationMs: 0,
+      };
+    }
+  }
+
+  // Tenant RBAC check (when authenticated IdentityContext is provided)
+  if (options.identity) {
+    const access = assertTenantAccess(options.identity, effectiveTenantId, "leads:read");
+    if (!access.allowed) {
+      return {
+        requestId,
+        originalRequest: request,
+        understoodIntent: "Access denied",
+        plan: [],
+        receipts: [],
+        report: access.reason || "Forbidden: tenant access denied.",
+        recordsModified: 0,
+        success: false,
+        durationMs: 0,
+      };
+    }
+  }
+
+  // Tenant-scoped Hybrid RAG retrieval (Thalos/Victor pattern)
+  const ragCitations = hybridRetrieveForTenant(effectiveTenantId, request, { topK: 3 });
+
+  emit("agent.loop_start", { requestId, request: sanitizeSecretString(request), tenantId: effectiveTenantId });
 
   // --- STAGE 1: UNDERSTAND REQUEST & STAGE 2: PLAN ---
   const { intent, steps } = createPlanFromRequest(request, context);
@@ -300,6 +352,15 @@ export async function runAgentLoop(
     options.onStepUpdate?.(step);
 
     // Stage 3: CHECK PERMISSIONS
+    const enabledTools = activeConfig.ai.enabledTools;
+    if (Array.isArray(enabledTools) && enabledTools.length > 0 && !enabledTools.includes(step.toolName)) {
+      step.status = "FAILED";
+      step.error = `Tool '${step.toolName}' is disabled in ${activeConfig.profile.businessName}'s workspace configuration.`;
+      overallSuccess = false;
+      options.onStepUpdate?.(step);
+      continue;
+    }
+
     const toolDef: AgentToolDefinition | undefined = TOOL_REGISTRY[step.toolName];
     if (!toolDef) {
       step.status = "FAILED";
@@ -326,13 +387,13 @@ export async function runAgentLoop(
       const isVerified = execResult.success;
       step.result = execResult.data;
 
-      // Stage 8: SAVE RECEIPTS
+      // Stage 8: SAVE RECEIPTS (Secret-sanitized)
       const receipt: AgentExecutionReceipt = {
         receiptId: `rcpt_${step.toolName}_${Date.now()}`,
         toolName: step.toolName,
         timestamp: new Date().toISOString(),
-        inputs: step.params,
-        outputSummary: execResult.summary,
+        inputs: sanitizeObjectSecrets(step.params),
+        outputSummary: sanitizeSecretString(execResult.summary),
         evidenceLabelsVerified: true,
         durationMs: stepDuration,
         status: isVerified ? "SUCCESS" : "ERROR",
@@ -388,14 +449,20 @@ export async function runAgentLoop(
   const failedSteps = steps.filter((s) => s.status === "FAILED");
   const summaryBullets = receipts.map((r) => `• **${r.toolName}**: ${r.outputSummary}`).join("\n");
 
+  const ragBlock = ragCitations.length > 0
+    ? `\n#### 📚 Retrieved Knowledge (${ragCitations.length} sources):\n${ragCitations.map((c) => `• ${c.citation}: ${c.content.slice(0, 140)}`).join("\n")}`
+    : "";
+
   const report = `### ⚡ YUVI Autonomous Execution Report
 
+**Workspace:** ${activeConfig.profile.businessName} (${activeConfig.profile.businessType})
 **Objective:** ${intent}  
 **Status:** ${overallSuccess ? "✅ ALL STEPS EXECUTED & VERIFIED" : "⚠️ PARTIAL EXECUTION"} (${completedSteps.length}/${steps.length} steps completed in ${durationMs}ms)  
 **Records Modified:** ${totalRecordsModified} items persisted to active CRM state.
 
 #### 📋 Execution Receipts:
 ${summaryBullets}
+${ragBlock}
 
 ${failedSteps.length > 0 ? `\n> ⚠️ **Failures/Blockers:**\n${failedSteps.map((f) => `> • ${f.toolName}: ${f.error}`).join("\n")}` : ""}
 
@@ -403,7 +470,7 @@ ${navSuggestion ? `👉 **Next Action:** Navigate to the **${navSuggestion}** vi
 
   emit("agent.loop_complete", { requestId, durationMs, success: overallSuccess });
 
-  return {
+  const finalResult: AgentLoopResult = {
     requestId,
     originalRequest: request,
     understoodIntent: intent,
@@ -414,5 +481,12 @@ ${navSuggestion ? `👉 **Next Action:** Navigate to the **${navSuggestion}** vi
     recordsModified: totalRecordsModified,
     success: overallSuccess,
     durationMs,
+    ragCitations,
   };
+
+  if (options.idempotencyKey) {
+    tenantIdempotency.complete(effectiveTenantId, options.idempotencyKey, finalResult);
+  }
+
+  return finalResult;
 }

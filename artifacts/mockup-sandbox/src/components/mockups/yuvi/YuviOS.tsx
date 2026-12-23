@@ -27,6 +27,24 @@ import { SettingsView } from "./components/SettingsView";
 import { LeadDetailModal } from "./components/LeadDetailModal";
 import { AddLeadModal } from "./components/AddLeadModal";
 import { CallModal } from "./components/CallModal";
+import { OnboardingWizard } from "./components/OnboardingWizard";
+import { AdminControlCenter } from "./components/AdminControlCenter";
+import { createIdentityContext, type IdentityContext } from "./lib/auth/rbacEngine";
+import { provisionTenantSubscription } from "./lib/billing/subscriptionEngine";
+import {
+  listWorkspaces,
+  getActiveWorkspace,
+  switchWorkspace as switchWorkspaceInStore,
+  createWorkspace as createWorkspaceInStore,
+  readWorkspaceData,
+  writeWorkspaceData,
+  type WorkspaceRecord,
+} from "./lib/workspace/workspaceManager";
+import {
+  setActiveBusinessConfig,
+  YUGANTAR_DEFAULT_CONFIG,
+  type BusinessConfiguration,
+} from "./lib/config/businessConfig";
 
 import {
   Home, Calendar, BadgeCheck, MessageSquare, Bot, Target, KanbanSquare,
@@ -47,6 +65,8 @@ import { createInvoiceFromProposal } from "./lib/sales/financeEngine";
 import { DEFAULT_AGENT_CONFIGS, DEFAULT_KNOWLEDGE_NODES, DEFAULT_AGENCY_SERVICES } from "./lib/agents/agentConfigEngine";
 import { auditLead } from "./lib/research/leadResearcher";
 import { syncAllTablesWithSupabase } from "./lib/supabaseClient";
+import { supabaseAuth } from "./lib/supabaseAuth";
+import * as vault from "./lib/vault";
 import { loadAllSkills } from "./lib/skillLoader";
 
 const VALID_VIEWS: View[] = [
@@ -454,15 +474,40 @@ export function YuviOS() {
   const [sidebar, setSidebar] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [lockPin, setLockPin] = useState("");
+  const [lockError, setLockError] = useState("");
   const [toast, setToast] = useState("");
   const [notifPanel, setNotifPanel] = useState(false);
 
-  // Core CRM & Engine Data
+  // Multi-Tenant Workspace State
+  const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>(() => listWorkspaces());
+  const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceRecord>(() => {
+    const ws = getActiveWorkspace();
+    setActiveBusinessConfig(ws.config);
+    return ws;
+  });
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [showAdminCenter, setShowAdminCenter] = useState(false);
+  const [identity] = useState<IdentityContext>(() =>
+    createIdentityContext({
+      userId: supabaseAuth.getOwnerId() || "owner_local",
+      email: supabaseAuth.getSession()?.user.email || "owner@local",
+      fullName: "Workspace Owner",
+      memberships: [],
+    })
+  );
+
+  // Core CRM & Engine Data (Strictly Workspace-Scoped)
   const [settings, setSettings] = useState<YuviSettings>(() => loadSettings());
   useEffect(() => { saveSettings(settings); }, [settings]);
 
-  const [leads, setLeads] = useState<NormalizedLead[]>(() => store.read("normalized_leads", initialGujaratLeads));
-  useEffect(() => { store.write("normalized_leads", leads); }, [leads]);
+  const wsId = activeWorkspace.id;
+  const isDefaultWs = wsId === YUGANTAR_DEFAULT_CONFIG.workspaceId;
+
+  const [leads, setLeads] = useState<NormalizedLead[]>(() =>
+    readWorkspaceData(wsId, "normalized_leads", isDefaultWs ? initialGujaratLeads : [])
+  );
+  useEffect(() => { writeWorkspaceData(wsId, "normalized_leads", leads); }, [wsId, leads]);
 
   const [callQueue, setCallQueue] = useState<CallQueueItem[]>(() => {
     return initialGujaratLeads.filter(l => l.phone).map(l => ({
@@ -485,23 +530,78 @@ export function YuviOS() {
     }));
   });
 
-  const [approvals, setApprovals] = useState<ApprovalItem[]>(() => store.read("staged_approvals", initialApprovals));
-  useEffect(() => { store.write("staged_approvals", approvals); }, [approvals]);
+  const [approvals, setApprovals] = useState<ApprovalItem[]>(() =>
+    readWorkspaceData(wsId, "staged_approvals", isDefaultWs ? initialApprovals : [])
+  );
+  useEffect(() => { writeWorkspaceData(wsId, "staged_approvals", approvals); }, [wsId, approvals]);
 
-  const [clients, setClients] = useState<ClientAccount[]>(() => store.read("client_accounts", initialClients));
-  useEffect(() => { store.write("client_accounts", clients); }, [clients]);
+  const [clients, setClients] = useState<ClientAccount[]>(() =>
+    readWorkspaceData(wsId, "client_accounts", isDefaultWs ? initialClients : [])
+  );
+  useEffect(() => { writeWorkspaceData(wsId, "client_accounts", clients); }, [wsId, clients]);
 
-  const [proposals, setProposals] = useState<CommercialProposal[]>(() => store.read("commercial_proposals", initialProposals));
-  useEffect(() => { store.write("commercial_proposals", proposals); }, [proposals]);
+  const [proposals, setProposals] = useState<CommercialProposal[]>(() =>
+    readWorkspaceData(wsId, "commercial_proposals", isDefaultWs ? initialProposals : [])
+  );
+  useEffect(() => { writeWorkspaceData(wsId, "commercial_proposals", proposals); }, [wsId, proposals]);
 
-  const [invoices, setInvoices] = useState<ClientInvoice[]>(() => store.read("commercial_invoices", initialInvoices));
-  useEffect(() => { store.write("commercial_invoices", invoices); }, [invoices]);
+  const [invoices, setInvoices] = useState<ClientInvoice[]>(() =>
+    readWorkspaceData(wsId, "commercial_invoices", isDefaultWs ? initialInvoices : [])
+  );
+  useEffect(() => { writeWorkspaceData(wsId, "commercial_invoices", invoices); }, [wsId, invoices]);
 
-  const [agentConfigs, setAgentConfigs] = useState<AgentConfig[]>(() => store.read("agent_configs", DEFAULT_AGENT_CONFIGS));
-  useEffect(() => { store.write("agent_configs", agentConfigs); }, [agentConfigs]);
+  const [agentConfigs, setAgentConfigs] = useState<AgentConfig[]>(() =>
+    readWorkspaceData(wsId, "agent_configs", DEFAULT_AGENT_CONFIGS)
+  );
+  useEffect(() => { writeWorkspaceData(wsId, "agent_configs", agentConfigs); }, [wsId, agentConfigs]);
 
-  const [knowledgeNodes, setKnowledgeNodes] = useState<KnowledgeNode[]>(() => store.read("knowledge_nodes", DEFAULT_KNOWLEDGE_NODES));
-  useEffect(() => { store.write("knowledge_nodes", knowledgeNodes); }, [knowledgeNodes]);
+  const [knowledgeNodes, setKnowledgeNodes] = useState<KnowledgeNode[]>(() =>
+    readWorkspaceData(wsId, "knowledge_nodes", isDefaultWs ? DEFAULT_KNOWLEDGE_NODES : [])
+  );
+  useEffect(() => { writeWorkspaceData(wsId, "knowledge_nodes", knowledgeNodes); }, [wsId, knowledgeNodes]);
+
+  const loadWorkspaceState = (targetWs: WorkspaceRecord) => {
+    const tId = targetWs.id;
+    const tDefault = tId === YUGANTAR_DEFAULT_CONFIG.workspaceId;
+    setActiveWorkspace(targetWs);
+    setActiveBusinessConfig(targetWs.config);
+    setLeads(readWorkspaceData(tId, "normalized_leads", tDefault ? initialGujaratLeads : []));
+    setApprovals(readWorkspaceData(tId, "staged_approvals", tDefault ? initialApprovals : []));
+    setClients(readWorkspaceData(tId, "client_accounts", tDefault ? initialClients : []));
+    setProposals(readWorkspaceData(tId, "commercial_proposals", tDefault ? initialProposals : []));
+    setInvoices(readWorkspaceData(tId, "commercial_invoices", tDefault ? initialInvoices : []));
+    setAgentConfigs(readWorkspaceData(tId, "agent_configs", DEFAULT_AGENT_CONFIGS));
+    setKnowledgeNodes(readWorkspaceData(tId, "knowledge_nodes", tDefault ? DEFAULT_KNOWLEDGE_NODES : []));
+    setSettings((s) => ({
+      ...s,
+      identity: {
+        ...s.identity,
+        agencyName: targetWs.config.profile.businessName,
+        founderName: targetWs.config.profile.ownerName,
+        customInstructions: targetWs.config.ai.businessInstructions,
+      },
+      goal_amount: targetWs.config.profile.businessGoals.goalAmount,
+      goal_period: targetWs.config.profile.businessGoals.goalPeriod,
+      payments: { ...(s.payments || {}), upiVpa: targetWs.config.integrations.paymentConfig.upiVpa },
+    }));
+  };
+
+  const handleSwitchWorkspace = (targetId: string) => {
+    const targetWs = switchWorkspaceInStore(targetId);
+    loadWorkspaceState(targetWs);
+    notify(`Switched to workspace: ${targetWs.name}`);
+  };
+
+  const handleCreateWorkspace = (config: BusinessConfiguration) => {
+    const ownerId = supabaseAuth.getOwnerId() || "owner";
+    const created = createWorkspaceInStore(config, ownerId);
+    provisionTenantSubscription({ tenantId: created.id, planId: "starter", mode: "test", startTrial: true });
+    setWorkspaces(listWorkspaces());
+    loadWorkspaceState(created);
+    setShowOnboarding(false);
+    setView("Today");
+    notify(`Workspace launched: ${created.name}`);
+  };
 
   // Discover and register all bundled skills into SkillRegistry at startup
   useEffect(() => {
@@ -748,6 +848,34 @@ export function YuviOS() {
 
   // Lock screen view
   if (locked) {
+    const hasVault = vault.isSetup();
+    const hasBio = vault.isBiometricEnrolled();
+    const handleUnlock = async () => {
+      if (!hasVault) {
+        setLocked(false);
+        setLockError("");
+        return;
+      }
+      const ok = await vault.unlockWithPin(lockPin);
+      if (ok) {
+        setLocked(false);
+        setLockPin("");
+        setLockError("");
+      } else {
+        setLockError("Incorrect Vault PIN.");
+      }
+    };
+    const handleBioUnlock = async () => {
+      const ok = await vault.unlockWithBiometric();
+      if (ok) {
+        setLocked(false);
+        setLockPin("");
+        setLockError("");
+      } else {
+        setLockError("Biometric unlock failed.");
+      }
+    };
+
     return (
       <div className="yuvi flex min-h-[100dvh] items-center justify-center p-4">
         <style>{css}</style>
@@ -756,13 +884,39 @@ export function YuviOS() {
             <Radio size={24} />
           </div>
           <h2 className="text-xl font-bold text-white">YUVI Command Deck Locked</h2>
-          <p className="text-xs text-slate-400">Founder session protected. Tap below to resume.</p>
+          <p className="text-xs text-slate-400">
+            {hasVault ? "Enter your Vault PIN or use biometric passkey to unlock." : "Founder session protected. Tap below to resume."}
+          </p>
+          {hasVault && (
+            <input
+              type="password"
+              value={lockPin}
+              onChange={(e) => setLockPin(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") handleUnlock(); }}
+              placeholder="Vault PIN"
+              className="w-full rounded-xl border border-white/10 bg-black/40 px-3 py-2.5 text-center text-xs text-white outline-none focus:border-violet-400"
+            />
+          )}
+          {lockError && <div className="text-xs text-rose-400">{lockError}</div>}
           <button
-            onClick={() => setLocked(false)}
+            onClick={handleUnlock}
             className="w-full rounded-xl bg-violet-600 py-3 text-xs font-bold text-white hover:bg-violet-500 shadow-[0_0_20px_rgba(139,92,246,0.4)]"
           >
             Unlock Session
           </button>
+          {hasVault && hasBio && (
+            <button
+              onClick={handleBioUnlock}
+              className="w-full rounded-xl border border-white/10 bg-white/5 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+            >
+              Unlock with Biometrics
+            </button>
+          )}
+          <div className="text-[10px] text-slate-500">
+            {supabaseAuth.isAuthenticated()
+              ? `Owner: ${supabaseAuth.getSession()?.user.email}`
+              : "Local / Unauthenticated Session"}
+          </div>
         </div>
       </div>
     );
@@ -924,7 +1078,7 @@ export function YuviOS() {
             leads={leads}
             setLeads={setLeads}
             notify={notify}
-            onLock={() => setLocked(true)}
+            onLock={() => { vault.lock(); setLocked(true); }}
           />
         );
       default:
@@ -943,7 +1097,7 @@ export function YuviOS() {
           } fixed inset-y-0 left-0 z-30 w-64 border-r border-violet-400/10 bg-[#090a1e] px-4 py-5 transition-transform lg:static lg:translate-x-0 flex flex-col justify-between`}
         >
           <div>
-            <div className="mb-8 flex items-center gap-3 px-2">
+            <div className="mb-4 flex items-center gap-3 px-2">
               <div className="relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-violet-600/20 border border-violet-500/30">
                 <img src={yuviLogo} alt="YUVI" className="h-full w-full object-contain p-1" />
               </div>
@@ -955,8 +1109,32 @@ export function YuviOS() {
               </div>
             </div>
 
+            {/* Workspace Switcher & New Business Onboarding */}
+            <div className="mb-4 space-y-2 rounded-xl border border-white/10 bg-black/30 p-2.5">
+              <div className="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">Active Workspace</div>
+              <select
+                value={activeWorkspace.id}
+                onChange={(e) => handleSwitchWorkspace(e.target.value)}
+                className="w-full rounded-lg border border-white/10 bg-[#0b101b] px-2.5 py-1.5 text-xs font-semibold text-white outline-none focus:border-violet-400"
+              >
+                {workspaces.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.name} ({ws.businessType})
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={() => setShowOnboarding(true)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-600/15 py-1.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-600/25"
+              >
+                <Plus size={12} /> New Business Workspace
+              </button>
+            </div>
+
             <nav className="space-y-1">
-              {nav.map(({ name, icon: Icon, group }) => (
+              {nav
+                .filter(({ name }) => activeWorkspace.config.ai.enabledModules.includes(name))
+                .map(({ name, icon: Icon, group }) => (
                 <div key={name}>
                   {group && (
                     <div className="mb-1.5 mt-5 px-3 text-[9px] uppercase tracking-[.2em] text-slate-500 font-semibold">
@@ -1186,6 +1364,23 @@ export function YuviOS() {
           );
         })}
       </nav>
+
+      {/* Super Admin Control Center (Level 1 Only) */}
+      {showAdminCenter && (
+        <AdminControlCenter
+          identity={identity}
+          onClose={() => setShowAdminCenter(false)}
+          notify={notify}
+        />
+      )}
+
+      {/* Onboarding Wizard */}
+      {showOnboarding && (
+        <OnboardingWizard
+          onComplete={handleCreateWorkspace}
+          onCancel={() => setShowOnboarding(false)}
+        />
+      )}
 
       {/* Global Toast */}
       {toast && (

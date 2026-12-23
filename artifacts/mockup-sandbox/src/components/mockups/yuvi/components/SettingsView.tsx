@@ -4,6 +4,9 @@ import type { YuviSettings } from "../lib/store";
 import { GROQ_MODELS } from "../lib/store";
 import { testGroqConnection } from "../lib/groq";
 import { testSupabaseConnection, syncLeadsWithSupabase } from "../lib/supabaseClient";
+import { supabaseAuth, type OwnerSession } from "../lib/supabaseAuth";
+import * as vault from "../lib/vault";
+import { isWebAuthnSupported } from "../lib/webauthn";
 import { testActivepiecesConnection } from "../lib/execution/activepiecesBridge";
 import { speakText, isSpeechRecognitionSupported, isSpeechSynthesisSupported, getAvailableVoices } from "../lib/voiceEngine";
 import { EMPLOYEES } from "../lib/execution/taskSystem";
@@ -84,6 +87,115 @@ export function SettingsView({
   const [testingDb, setTestingDb] = useState(false);
   const [dbStatusMsg, setDbStatusMsg] = useState("");
   const [syncingDb, setSyncingDb] = useState(false);
+
+  // --- SUPABASE OWNER AUTH STATE ---
+  const [authSession, setAuthSession] = useState<OwnerSession | null>(() => supabaseAuth.getSession());
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authFullName, setAuthFullName] = useState("");
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authMsg, setAuthMsg] = useState("");
+
+  const handleSignIn = async () => {
+    if (!authEmail.trim() || !authPassword) {
+      setAuthMsg("Enter email and password to sign in.");
+      return;
+    }
+    setAuthLoading(true);
+    setAuthMsg("");
+    if (authMode === "signup") {
+      const reg = await supabaseAuth.signUp(authEmail.trim(), authPassword, authFullName.trim());
+      setAuthLoading(false);
+      if (reg.ok && reg.session) {
+        setAuthSession(reg.session);
+        setAuthPassword("");
+        setAuthMsg(`Account created & signed in as ${reg.session.user.email}`);
+        notify("Account created and authenticated.");
+      } else if (reg.ok && reg.emailVerificationPending) {
+        setAuthPassword("");
+        setAuthMsg("Verification email sent! Please verify your email, then sign in.");
+        notify("Verification email sent.");
+      } else {
+        setAuthMsg(reg.error || "Sign up failed.");
+      }
+      return;
+    }
+
+    const res = await supabaseAuth.signInWithPassword(authEmail.trim(), authPassword);
+    setAuthLoading(false);
+    if (res.ok && res.session) {
+      setAuthSession(res.session);
+      setAuthPassword("");
+      setAuthMsg(`Signed in as ${res.session.user.email} (Owner ID: ${res.session.user.id.slice(0, 8)}...)`);
+      notify("Supabase owner session authenticated.");
+    } else {
+      setAuthMsg(res.error || "Sign in failed.");
+    }
+  };
+
+  const handleSignOut = async () => {
+    supabaseAuth.clearSession();
+    setAuthSession(null);
+    setAuthMsg("Signed out. Queries now use unauthenticated anon role (RLS restricted).");
+    notify("Signed out of Supabase owner session.");
+  };
+
+  // --- VAULT & WEBAUTHN STATE ---
+  const [vaultPin, setVaultPin] = useState("");
+  const [vaultSetupDone, setVaultSetupDone] = useState(() => vault.isSetup());
+  const [vaultLockedState, setVaultLockedState] = useState(() => vault.isLocked());
+  const [bioEnrolled, setBioEnrolled] = useState(() => vault.isBiometricEnrolled());
+  const webAuthnAvailable = isWebAuthnSupported();
+
+  const handleSetupOrUnlockVault = async () => {
+    if (vaultPin.trim().length < 4) {
+      notify("PIN must be at least 4 characters.");
+      return;
+    }
+    if (!vaultSetupDone) {
+      await vault.setupWithPin(vaultPin.trim());
+      setVaultSetupDone(true);
+      setVaultLockedState(false);
+      setVaultPin("");
+      notify("Encrypted Vault initialized and unlocked.");
+    } else {
+      const ok = await vault.unlockWithPin(vaultPin.trim());
+      if (ok) {
+        setVaultLockedState(false);
+        setVaultPin("");
+        notify("Encrypted Vault unlocked.");
+      } else {
+        notify("Incorrect Vault PIN.");
+      }
+    }
+  };
+
+  const handleLockVault = () => {
+    vault.lock();
+    setVaultLockedState(true);
+    notify("Encrypted Vault locked.");
+  };
+
+  const handleEnrollBiometric = async () => {
+    try {
+      await vault.enrollBiometric();
+      setBioEnrolled(true);
+      notify("WebAuthn biometric passkey enrolled for Vault unlock.");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Biometric enrollment failed.");
+    }
+  };
+
+  const handleUnlockBiometric = async () => {
+    const ok = await vault.unlockWithBiometric();
+    if (ok) {
+      setVaultLockedState(false);
+      notify("Vault unlocked via WebAuthn biometric.");
+    } else {
+      notify("Biometric unlock failed or cancelled.");
+    }
+  };
 
   const saveSupabaseConfig = () => {
     setSettings(s => ({
@@ -414,6 +526,80 @@ export function SettingsView({
                 </div>
               )}
 
+              {/* Owner Authentication (Supabase GoTrue + RLS) */}
+              <div className="rounded-xl border border-violet-500/20 bg-violet-500/5 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-violet-300 font-semibold">Owner Authentication & RLS Session</div>
+                    <div className="text-xs text-slate-300 mt-0.5">
+                      {authSession
+                        ? `Authenticated as ${authSession.user.email} (owner_id: ${authSession.user.id.slice(0, 12)}...)`
+                        : "Unauthenticated (Anon Role) — RLS restricts remote rows to authenticated owner."}
+                    </div>
+                  </div>
+                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold border ${
+                    authSession
+                      ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
+                      : "bg-amber-500/10 text-amber-300 border-amber-500/30"
+                  }`}>
+                    {authSession ? "Authenticated" : "Anon / Local"}
+                  </span>
+                </div>
+
+                {!authSession ? (
+                  <div className="space-y-2">
+                    <div className="flex gap-2 text-[11px]">
+                      <button
+                        onClick={() => setAuthMode("signin")}
+                        className={`rounded-md px-2.5 py-1 font-semibold ${authMode === "signin" ? "bg-violet-600/30 text-white" : "text-slate-400"}`}
+                      >
+                        Sign In
+                      </button>
+                      <button
+                        onClick={() => setAuthMode("signup")}
+                        className={`rounded-md px-2.5 py-1 font-semibold ${authMode === "signup" ? "bg-violet-600/30 text-white" : "text-slate-400"}`}
+                      >
+                        Create Account
+                      </button>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                      {authMode === "signup" && (
+                        <input
+                          type="text"
+                          value={authFullName}
+                          onChange={e => setAuthFullName(e.target.value)}
+                          placeholder="Full name"
+                          className="rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-violet-400 sm:col-span-3"
+                        />
+                      )}
+                      <input
+                        type="email"
+                        value={authEmail}
+                        onChange={e => setAuthEmail(e.target.value)}
+                        placeholder="Owner email"
+                        className="rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-violet-400"
+                      />
+                      <input
+                        type="password"
+                        value={authPassword}
+                        onChange={e => setAuthPassword(e.target.value)}
+                        placeholder="Password"
+                        className="rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-violet-400"
+                      />
+                      <Button onClick={handleSignIn} disabled={authLoading} variant="primary">
+                        {authLoading ? "Working..." : authMode === "signup" ? "Sign Up" : "Sign In"}
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-end">
+                    <Button onClick={handleSignOut}>Sign Out</Button>
+                  </div>
+                )}
+
+                {authMsg && <div className="text-xs text-slate-300">{authMsg}</div>}
+              </div>
+
               {/* Verified Tables List */}
               <div className="rounded-xl border border-white/5 bg-black/20 p-4 space-y-3">
                 <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Active Schema Tables Status</div>
@@ -694,6 +880,60 @@ export function SettingsView({
                     placeholder="e.g. founder@okhdfcbank"
                   />
                   <span className="text-[9px] text-slate-400 mt-0.5 block">Configured VPA for QR codes. Overridden by env `UPI_VPA` if present.</span>
+                </div>
+              </div>
+
+              {/* Encrypted Vault & WebAuthn Biometric Security */}
+              <div className="rounded-xl border border-white/10 bg-black/20 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-violet-300 font-semibold">Encrypted Secret Vault & Biometrics</div>
+                    <div className="text-xs text-slate-400 mt-0.5">
+                      AES-GCM local vault protected by PBKDF2 PIN {webAuthnAvailable ? "and optional WebAuthn biometric passkey." : "(WebAuthn unavailable in this browser)."}
+                    </div>
+                  </div>
+                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold border ${
+                    !vaultSetupDone
+                      ? "bg-slate-500/10 text-slate-300 border-slate-500/30"
+                      : vaultLockedState
+                      ? "bg-amber-500/10 text-amber-300 border-amber-500/30"
+                      : "bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
+                  }`}>
+                    {!vaultSetupDone ? "Not Configured" : vaultLockedState ? "Locked" : "Unlocked"}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {(!vaultSetupDone || vaultLockedState) && (
+                    <>
+                      <input
+                        type="password"
+                        value={vaultPin}
+                        onChange={e => setVaultPin(e.target.value)}
+                        placeholder={!vaultSetupDone ? "Set 4+ digit Vault PIN" : "Enter Vault PIN"}
+                        className="w-48 rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-violet-400"
+                      />
+                      <Button onClick={handleSetupOrUnlockVault} variant="primary">
+                        <Lock size={13} /> {!vaultSetupDone ? "Create Vault" : "Unlock Vault"}
+                      </Button>
+                    </>
+                  )}
+                  {vaultSetupDone && !vaultLockedState && (
+                    <Button onClick={handleLockVault}>
+                      <Lock size={13} /> Lock Vault
+                    </Button>
+                  )}
+                  {webAuthnAvailable && vaultSetupDone && !vaultLockedState && !bioEnrolled && (
+                    <Button onClick={handleEnrollBiometric}>Enroll Biometric (WebAuthn)</Button>
+                  )}
+                  {webAuthnAvailable && vaultSetupDone && vaultLockedState && bioEnrolled && (
+                    <Button onClick={handleUnlockBiometric}>Unlock with Biometric</Button>
+                  )}
+                  {bioEnrolled && (
+                    <Button onClick={() => { vault.removeBiometric(); setBioEnrolled(false); notify("Biometric credential removed."); }}>
+                      Remove Biometric
+                    </Button>
+                  )}
                 </div>
               </div>
 

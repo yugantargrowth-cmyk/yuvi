@@ -1,6 +1,8 @@
 // lib/knowledgeBase.ts — Yugantar Growth Business Knowledge & Intelligence Base
 // Persists core business architecture and provides context injection for YUVI conversational brain.
 
+import { getActiveBusinessConfig } from "./config/businessConfig";
+
 export interface KnowledgeArticle {
   id: string;
   category: "SERVICES" | "ICP_CRITERIA" | "CASE_STUDIES" | "COMMERCIAL_TERMS" | "MARKET_INTELLIGENCE";
@@ -80,9 +82,12 @@ Results: 14 discovery meetings booked, 3 turnkey contracts signed within 45 days
  * Returns a concise system prompt injection string summarizing current business knowledge.
  */
 export function buildKnowledgeContextPrompt(articles: KnowledgeArticle[] = INITIAL_KNOWLEDGE_ARTICLES): string {
-  const summary = articles
+  const cfg = getActiveBusinessConfig();
+  const activeArticles = cfg.ai.knowledgeArticles.length > 0 ? cfg.ai.knowledgeArticles : articles;
+  const summary = activeArticles
     .map(a => `[${a.category}] ${a.title}: ${a.summary}`)
     .join("\n");
+  const offerings = cfg.profile.productsAndServices.map(s => `${s.name} (${s.pricing})`).join(", ");
 
-  return `\n=== YUGANTAR GROWTH AGENCY KNOWLEDGE BASE ===\nAgency: Yugantar Growth (Founder: Shlok Pandya, Ahmedabad, Gujarat)\nCore Offerings: High-Ticket B2B Outbound Engines, Conversion Architecture, Gujarat Pipeline Generation.\n\nKey Knowledge Records:\n${summary}\n=== END KNOWLEDGE BASE ===\n`;
+  return `\n=== ${cfg.profile.businessName.toUpperCase()} KNOWLEDGE BASE ===\nBusiness: ${cfg.profile.businessName} (Owner: ${cfg.profile.ownerName}, ${cfg.profile.location.city}, ${cfg.profile.location.state})\nIndustry: ${cfg.profile.industry}\nCore Offerings: ${offerings}\n\nKey Knowledge Records:\n${summary}\n=== END KNOWLEDGE BASE ===\n`;
 }

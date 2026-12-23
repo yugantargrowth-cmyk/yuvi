@@ -8,6 +8,7 @@ import type { NormalizedLead, CommercialProposal } from "../types/sales";
 import { filterOutboundEvidence, type EvidenceItem } from "../research/evidenceModel";
 import { YUGANTAR_CATALOG } from "../sales/needsAnalysisEngine";
 import { getUpiVpa } from "../finance/upiEngine";
+import { getActiveBusinessConfig } from "../config/businessConfig";
 
 export interface DeckGenerationOptions {
   lead: NormalizedLead;
@@ -28,13 +29,14 @@ export async function generateClientPitchDeck({
     );
   }
 
+  const cfg = getActiveBusinessConfig();
   const PptxGen = (pptxgen as any).default || pptxgen;
   const pptx = new PptxGen();
 
   pptx.layout = "LAYOUT_WIDE"; // 16:9 widescreen
-  pptx.author = "Shlok Pandya - Yugantar Growth";
-  pptx.company = "Yugantar Growth";
-  pptx.title = `Growth Architecture Diagnostic Brief - ${lead.companyName}`;
+  pptx.author = `${cfg.profile.ownerName} - ${cfg.profile.businessName}`;
+  pptx.company = cfg.profile.businessName;
+  pptx.title = `${cfg.profile.industry} Diagnostic Brief - ${lead.companyName}`;
 
   // Theme Colors
   const COLOR_BG = "0B0F17";       // Deep Obsidian

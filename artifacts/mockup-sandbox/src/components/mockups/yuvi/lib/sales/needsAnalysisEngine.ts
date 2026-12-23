@@ -4,6 +4,7 @@
 
 import type { NormalizedLead, ProposalItem } from "../types/sales";
 import { filterOutboundEvidence, type EvidenceItem } from "../research/evidenceModel";
+import { getActiveBusinessConfig } from "../config/businessConfig";
 
 export interface CommercialLeak {
   leak: string;
@@ -217,16 +218,55 @@ export function analyzeLeadNeeds(lead: NormalizedLead): NeedsAnalysisResult {
            (e.source === "social_snapshot" && e.value.includes("followers") && !e.value.includes("0 followers"))
   );
 
+  const cfg = getActiveBusinessConfig();
   let prescribedPackageBase = YUGANTAR_CATALOG.digital_foundation;
 
-  if (lead.status === "WON" || (lead.notes && lead.notes.toLowerCase().includes("scale"))) {
-    prescribedPackageBase = YUGANTAR_CATALOG.scale;
-  } else if (hasNoWebsite || hasSlowSite || hasNoWhatsApp || hasInsecureHttp || !hasAnalyticsOrTraffic) {
-    // Foundational infrastructure fixes needed first
-    prescribedPackageBase = YUGANTAR_CATALOG.digital_foundation;
-  } else if (hasAnalyticsOrTraffic || (lead.notes && (lead.notes.toLowerCase().includes("growth") || lead.notes.toLowerCase().includes("retainer")))) {
-    // Existing functioning site with active market presence -> Growth outbound engine
-    prescribedPackageBase = YUGANTAR_CATALOG.growth;
+  if (cfg.profile.businessType !== "agency" && cfg.profile.productsAndServices.length > 0) {
+    const services = cfg.profile.productsAndServices;
+    const notesLower = (lead.notes || "").toLowerCase();
+    const industryLower = (lead.industry || lead.category || "").toLowerCase();
+    const primarySvc =
+      services.find((s) => notesLower.includes(s.name.toLowerCase())) ||
+      services.find((s) => (s.tags || []).some((t) => notesLower.includes(t.toLowerCase()))) ||
+      services.find((s) => (s.tags || []).some((t) => industryLower.includes(t.toLowerCase()))) ||
+      services[0];
+    const numericPrice = Number(String(primarySvc.pricing || "0").replace(/[^0-9]/g, "")) || 15000;
+    const advPct = cfg.rules.proposalTemplates.defaultAdvancePercent ?? 50;
+    prescribedPackageBase = {
+      packageId: primarySvc.id,
+      name: primarySvc.name,
+      headline: primarySvc.description,
+      timeline: primarySvc.deliveryTimeline || "14 Days",
+      pricing: {
+        amount: numericPrice,
+        advancePercentage: advPct,
+        advanceAmount: Math.round((numericPrice * advPct) / 100),
+      },
+      deliverables: [
+        primarySvc.description,
+        primarySvc.pitchAngle,
+        primarySvc.targetAudience ? `Target audience: ${primarySvc.targetAudience}` : undefined,
+      ].filter((d): d is string => Boolean(d)),
+      items: [
+        {
+          id: "item-1",
+          description: `${primarySvc.name}: ${primarySvc.description.slice(0, 90)}`,
+          quantity: 1,
+          unitPrice: numericPrice,
+          amount: numericPrice,
+        },
+      ],
+    };
+  } else {
+    if (lead.status === "WON" || (lead.notes && lead.notes.toLowerCase().includes("scale"))) {
+      prescribedPackageBase = YUGANTAR_CATALOG.scale;
+    } else if (hasNoWebsite || hasSlowSite || hasNoWhatsApp || hasInsecureHttp || !hasAnalyticsOrTraffic) {
+      // Foundational infrastructure fixes needed first
+      prescribedPackageBase = YUGANTAR_CATALOG.digital_foundation;
+    } else if (hasAnalyticsOrTraffic || (lead.notes && (lead.notes.toLowerCase().includes("growth") || lead.notes.toLowerCase().includes("retainer")))) {
+      // Existing functioning site with active market presence -> Growth outbound engine
+      prescribedPackageBase = YUGANTAR_CATALOG.growth;
+    }
   }
 
   // Generate dynamic line items and headline/scope text tailored from the lead's top findings

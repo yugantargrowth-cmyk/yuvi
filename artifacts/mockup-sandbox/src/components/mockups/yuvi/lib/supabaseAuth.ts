@@ -1,7 +1,9 @@
 // lib/supabaseAuth.ts — Single-Owner Supabase Authentication & RLS Session Manager
 // Protects all PostgREST endpoints and guarantees owner isolation (auth.uid() = owner_id).
 
-import { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY } from "./supabaseClient";
+export const DEFAULT_SUPABASE_URL = "https://alievzfakvarlnoqwnkp.supabase.co";
+export const DEFAULT_SUPABASE_ANON_KEY =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFsaWV2emZha3Zhcmxub3F3bmtwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTEzODA5MDIsImV4cCI6MjEwNjk1NjkwMn0.4R3W-y2o5995kbrZp02X7YY2LRMu_2H_A96GWGgm7gs";
 
 export interface OwnerSession {
   accessToken: string;
@@ -141,6 +143,92 @@ export class SupabaseAuthManager {
         },
       };
 
+      this.saveSession(session);
+      return { ok: true, session };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Self-service customer registration via Supabase Auth GoTrue /signup.
+   * Never grants SUPER_ADMIN privileges.
+   */
+  public async signUp(
+    email: string,
+    password: string,
+    fullName: string = "",
+  ): Promise<{ ok: boolean; session?: OwnerSession; emailVerificationPending?: boolean; error?: string }> {
+    try {
+      const res = await fetch(`${this.supabaseUrl}/auth/v1/signup`, {
+        method: "POST",
+        headers: {
+          apikey: this.anonKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          password,
+          data: { full_name: fullName.trim() },
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, error: data.error_description || data.msg || data.message || `Signup failed: ${res.status}` };
+      }
+
+      if (data.access_token && data.user) {
+        const expiresAt = Date.now() + (data.expires_in || 3600) * 1000;
+        const session: OwnerSession = {
+          accessToken: data.access_token,
+          refreshToken: data.refresh_token,
+          expiresAt,
+          user: {
+            id: data.user.id,
+            email: data.user.email,
+            role: data.user.role || "authenticated",
+          },
+        };
+        this.saveSession(session);
+        return { ok: true, session, emailVerificationPending: false };
+      }
+
+      return { ok: true, emailVerificationPending: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Refreshes an expired or near-expiry Supabase session using refreshToken.
+   */
+  public async refreshSession(): Promise<{ ok: boolean; session?: OwnerSession; error?: string }> {
+    const current = this.getSession();
+    if (!current?.refreshToken) {
+      return { ok: false, error: "No refresh token available." };
+    }
+    try {
+      const res = await fetch(`${this.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+        method: "POST",
+        headers: { apikey: this.anonKey, "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: current.refreshToken }),
+      });
+      if (!res.ok) {
+        this.clearSession();
+        return { ok: false, error: `Refresh failed: ${res.status}` };
+      }
+      const data = await res.json();
+      const session: OwnerSession = {
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token || current.refreshToken,
+        expiresAt: Date.now() + (data.expires_in || 3600) * 1000,
+        user: {
+          id: data.user?.id || current.user.id,
+          email: data.user?.email || current.user.email,
+          role: data.user?.role || current.user.role,
+        },
+      };
       this.saveSession(session);
       return { ok: true, session };
     } catch (err) {

@@ -1,4 +1,5 @@
 import { generateScannableQrSvg } from "./qrCode";
+import { getActiveBusinessConfig } from "../config/businessConfig";
 
 export interface UpiConfig {
   vpa: string;
@@ -50,12 +51,14 @@ export function setRuntimeUpiVpa(vpa?: string): void {
 
 export const DEFAULT_UPI_CONFIG: UpiConfig = {
   get vpa() {
-    return getUpiVpa();
+    return getUpiVpa() || getActiveBusinessConfig().integrations.paymentConfig.upiVpa || "";
   },
   set vpa(val: string) {
     _runtimeCustomVpa = val;
   },
-  payeeName: "Yugantar Growth",
+  get payeeName() {
+    return getActiveBusinessConfig().profile.businessName || "Yugantar Growth";
+  },
 };
 
 

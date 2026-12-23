@@ -3,6 +3,7 @@ type ModuleMap = Record<string, () => Promise<Record<string, unknown>>>;
 export const modules: ModuleMap = {
   "./components/mockups/yuvi/YuviOS.tsx": () => import("../components/mockups/yuvi/YuviOS.tsx"),
   "./components/mockups/yuvi/components/AddLeadModal.tsx": () => import("../components/mockups/yuvi/components/AddLeadModal.tsx"),
+  "./components/mockups/yuvi/components/AdminControlCenter.tsx": () => import("../components/mockups/yuvi/components/AdminControlCenter.tsx"),
   "./components/mockups/yuvi/components/AgentCustomizationDeck.tsx": () => import("../components/mockups/yuvi/components/AgentCustomizationDeck.tsx"),
   "./components/mockups/yuvi/components/AITeamView.tsx": () => import("../components/mockups/yuvi/components/AITeamView.tsx"),
   "./components/mockups/yuvi/components/ApprovalsView.tsx": () => import("../components/mockups/yuvi/components/ApprovalsView.tsx"),
@@ -14,6 +15,7 @@ export const modules: ModuleMap = {
   "./components/mockups/yuvi/components/KnowledgeBaseView.tsx": () => import("../components/mockups/yuvi/components/KnowledgeBaseView.tsx"),
   "./components/mockups/yuvi/components/LeadDetailModal.tsx": () => import("../components/mockups/yuvi/components/LeadDetailModal.tsx"),
   "./components/mockups/yuvi/components/LeadsView.tsx": () => import("../components/mockups/yuvi/components/LeadsView.tsx"),
+  "./components/mockups/yuvi/components/OnboardingWizard.tsx": () => import("../components/mockups/yuvi/components/OnboardingWizard.tsx"),
   "./components/mockups/yuvi/components/PipelineView.tsx": () => import("../components/mockups/yuvi/components/PipelineView.tsx"),
   "./components/mockups/yuvi/components/ProposalsView.tsx": () => import("../components/mockups/yuvi/components/ProposalsView.tsx"),
   "./components/mockups/yuvi/components/ReportsView.tsx": () => import("../components/mockups/yuvi/components/ReportsView.tsx"),

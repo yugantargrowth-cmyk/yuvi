@@ -4,6 +4,7 @@
 // and manages outreach telemetry.
 
 import type { NormalizedLead, AgentService } from "../types/sales";
+import { getActiveBusinessConfig } from "../config/businessConfig";
 
 export interface HunterPitchResult {
   whatsappPitch: string;
@@ -46,9 +47,16 @@ export function generateHunterPitch(
   const maxWip = typeof options === "object" ? (options.maxBuildWip ?? 2) : 2;
   const capacityAllows = currentBuildCount < maxWip;
 
+  const cfg = getActiveBusinessConfig();
+  const senderFirstName = (cfg.profile.ownerName || "Shlok Pandya").split(" ")[0];
+  const senderBusiness = cfg.profile.businessName || "Yugantar Growth";
+  const senderCity = cfg.profile.location.city || "Ahmedabad";
+  const senderRegion = cfg.profile.location.state || "Gujarat";
+  const defaultService = cfg.profile.productsAndServices[0]?.name || "Digital Foundation & AI WhatsApp Engine";
+
   const contact = lead.contactPerson ? lead.contactPerson.split(" ")[0] : "Sir";
   const company = lead.companyName;
-  const city = lead.city || "Ahmedabad";
+  const city = lead.city || senderCity;
 
   const findings: string[] = [];
   if (lead.commercialLeaks && lead.commercialLeaks.length > 0) {
@@ -65,13 +73,13 @@ export function generateHunterPitch(
     ? ` With mobile load times measured at ${lead.speedSeconds.toFixed(1)}s, prospects drop off before inquiring.`
     : "";
 
-  const service = lead.recommendedService || lead.primaryService || "Digital Foundation & AI WhatsApp Engine";
+  const service = lead.recommendedService || lead.primaryService || defaultService;
   const speedSla = capacityAllows ? "48 hours" : "dedicated sprint";
 
-  // Gujarat B2B WhatsApp Copy: Direct, respectful, evidence-based, low friction
-  const whatsappPitch = `Hello ${contact}, Shlok here from Yugantar Growth in Ahmedabad.
+  // Business-configured outreach copy: Direct, respectful, evidence-based, low friction
+  const whatsappPitch = `Hello ${contact}, ${senderFirstName} here from ${senderBusiness} in ${senderCity}.
 
-We were analyzing ${company}'s digital presence across Gujarat. We identified a critical conversion finding: ${primaryFinding}.${speedObservation}
+We were analyzing ${company}'s digital presence across ${senderRegion}. We identified a critical conversion finding: ${primaryFinding}.${speedObservation}
 
 We address this with our ${service} deployed in ${speedSla} with sub-2.0s speeds and instant WhatsApp consultation capture.
 
@@ -89,7 +97,7 @@ Can I share a brief diagnostic breakdown of the exact friction points we observe
 
 I hope this finds you well.
 
-My name is Shlok Pandya, founder of Yugantar Growth here in Ahmedabad. We specialize in high-speed web architecture and automated revenue pipelines for high-ticket commercial firms across Gujarat.
+My name is ${cfg.profile.ownerName || "Shlok Pandya"}, founder of ${senderBusiness} here in ${senderCity}. ${cfg.profile.description}
 
 While auditing ${company}'s digital touchpoints, our research team identified key findings:
 • Observation: ${primaryFinding}${speedBenchmarkLine}
