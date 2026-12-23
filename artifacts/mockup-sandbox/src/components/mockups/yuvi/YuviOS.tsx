@@ -29,6 +29,7 @@ import { AddLeadModal } from "./components/AddLeadModal";
 import { CallModal } from "./components/CallModal";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { AdminControlCenter } from "./components/AdminControlCenter";
+import { IntegrationHubView } from "./components/IntegrationHubView";
 import { createIdentityContext, type IdentityContext } from "./lib/auth/rbacEngine";
 import { provisionTenantSubscription } from "./lib/billing/subscriptionEngine";
 import {

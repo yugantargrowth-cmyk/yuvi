@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { verifyRazorpayPaymentSignature } from "../../api/billing/verify.js";
+import { verifyRazorpayPaymentSignature } from "../../api/billing/[action].js";
 import {
   ingestTenantKnowledgeDocument,
   reindexTenantKnowledgeDocument,
@@ -21,12 +21,12 @@ import { assertTenantAccess } from "../../artifacts/mockup-sandbox/src/component
 // Import serverless handlers directly for HTTP contract verification
 import bootstrapMod from "../../api/admin/bootstrap.js";
 import tenantMod from "../../api/saas/tenant.js";
-import checkoutMod from "../../api/billing/checkout.js";
+import billingMod from "../../api/billing/[action].js";
 import embedMod from "../../api/knowledge/embed.js";
 
 const bootstrapHandler = (bootstrapMod as any).default || bootstrapMod;
 const tenantHandler = (tenantMod as any).default || tenantMod;
-const checkoutHandler = (checkoutMod as any).default || checkoutMod;
+const checkoutHandler = (billingMod as any).handleCheckout || ((billingMod as any).default || billingMod);
 const embedHandler = (embedMod as any).default || embedMod;
 
 let passed = 0;

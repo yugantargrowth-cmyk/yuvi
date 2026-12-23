@@ -16,8 +16,9 @@ import {
   getPlatformOverview,
 } from "../lib/admin/adminEngine";
 import { Button, Panel } from "./ui";
+import { IntegrationHubView } from "./IntegrationHubView";
 import {
-  Activity, Bot, Building2, CreditCard, Lock, Settings2,
+  Activity, Bot, Building2, CreditCard, Lock, Plug, Settings2,
   ShieldAlert, ShieldCheck, Users, X,
 } from "lucide-react";
 
@@ -33,6 +34,7 @@ type AdminTab =
   | "users"
   | "subscriptions"
   | "ai"
+  | "integrations"
   | "settings"
   | "audit";
 
@@ -71,6 +73,7 @@ export function AdminControlCenter({ identity, onClose, notify }: AdminControlCe
     { id: "users", label: "User Management", icon: Users },
     { id: "subscriptions", label: "Subscriptions & Plans", icon: CreditCard },
     { id: "ai", label: "AI & Capabilities", icon: Bot },
+    { id: "integrations", label: "Platform Integrations", icon: Plug },
     { id: "settings", label: "Platform Settings", icon: Settings2 },
     { id: "audit", label: "Audit & Monitoring", icon: ShieldAlert },
   ];
@@ -231,6 +234,10 @@ export function AdminControlCenter({ identity, onClose, notify }: AdminControlCe
                 <div className="text-slate-300">Global Presets ({aiCatalog.presets.length}): {aiCatalog.presets.join(", ")}</div>
               </Panel>
             </div>
+          )}
+
+          {tab === "integrations" && (
+            <IntegrationHubView scope="platform" notify={notify} />
           )}
 
           {tab === "settings" && (

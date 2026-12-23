@@ -41,7 +41,7 @@ import {
 } from "../../artifacts/mockup-sandbox/src/components/mockups/yuvi/lib/billing/subscriptionEngine.ts";
 import { runAgentLoop } from "../../artifacts/mockup-sandbox/src/components/mockups/yuvi/lib/execution/agentLoop.ts";
 import { switchWorkspace, resetWorkspaceStorageForTests } from "../../artifacts/mockup-sandbox/src/components/mockups/yuvi/lib/workspace/workspaceManager.ts";
-import { verifyWebhookSignature } from "../../api/billing/webhook.js";
+import { verifyWebhookSignature } from "../../api/billing/[action].js";
 
 let passed = 0;
 let failed = 0;

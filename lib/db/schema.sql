@@ -661,6 +661,67 @@ ALTER TABLE knowledge_documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE knowledge_chunks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tenant_skills ENABLE ROW LEVEL SECURITY;
 
+CREATE TABLE IF NOT EXISTS integration_connections (
+  id text PRIMARY KEY,
+  scope text NOT NULL DEFAULT 'tenant', -- 'platform' | 'tenant'
+  tenant_id text REFERENCES tenants(id) ON DELETE CASCADE,
+  provider_id text NOT NULL,
+  status text NOT NULL DEFAULT 'disconnected',
+  encrypted_credentials text NOT NULL,
+  key_hint text NOT NULL DEFAULT '••••',
+  account_label text NOT NULL DEFAULT '',
+  billing_attribution text NOT NULL DEFAULT 'customer_byok',
+  scopes jsonb NOT NULL DEFAULT '[]'::jsonb,
+  last_synced_at timestamp with time zone,
+  last_error text,
+  expires_at timestamp with time zone,
+  updated_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS integration_audit_logs (
+  id text PRIMARY KEY,
+  scope text NOT NULL DEFAULT 'tenant',
+  tenant_id text,
+  provider_id text NOT NULL,
+  actor_user_id text NOT NULL,
+  action text NOT NULL,
+  outcome text NOT NULL,
+  detail text,
+  created_at timestamp with time zone NOT NULL DEFAULT now()
+);
+
+ALTER TABLE integration_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integration_audit_logs ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Tenant integration isolation" ON integration_connections;
+CREATE POLICY "Tenant integration isolation" ON integration_connections FOR ALL
+  USING (
+    (scope = 'tenant' AND tenant_id IN (
+      SELECT tenant_id FROM tenant_memberships
+      WHERE user_id = auth.uid()::text AND status = 'ACTIVE'
+    ))
+    OR auth.role() = 'service_role'
+  )
+  WITH CHECK (
+    (scope = 'tenant' AND tenant_id IN (
+      SELECT tenant_id FROM tenant_memberships
+      WHERE user_id = auth.uid()::text AND status = 'ACTIVE'
+    ))
+    OR auth.role() = 'service_role'
+  );
+
+-- Ensure pre-existing legacy tables have owner_id before RLS policy creation
+ALTER TABLE IF EXISTS leads ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT 'owner';
+ALTER TABLE IF EXISTS sprint_runs ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT 'owner';
+ALTER TABLE IF EXISTS research_memory ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT 'owner';
+ALTER TABLE IF EXISTS lead_audits ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT 'owner';
+ALTER TABLE IF EXISTS lead_qualifications ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT 'owner';
+ALTER TABLE IF EXISTS outreach_drafts ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT 'owner';
+ALTER TABLE IF EXISTS approvals ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT 'owner';
+ALTER TABLE IF EXISTS crm_tasks ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT 'owner';
+ALTER TABLE IF EXISTS employee_tasks ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT 'owner';
+ALTER TABLE IF EXISTS employee_memory ADD COLUMN IF NOT EXISTS owner_id text NOT NULL DEFAULT 'owner';
+
 DO $$
 DECLARE
   t text;

@@ -12,6 +12,7 @@ export const modules: ModuleMap = {
   "./components/mockups/yuvi/components/ClientsView.tsx": () => import("../components/mockups/yuvi/components/ClientsView.tsx"),
   "./components/mockups/yuvi/components/DashboardView.tsx": () => import("../components/mockups/yuvi/components/DashboardView.tsx"),
   "./components/mockups/yuvi/components/FinanceView.tsx": () => import("../components/mockups/yuvi/components/FinanceView.tsx"),
+  "./components/mockups/yuvi/components/IntegrationHubView.tsx": () => import("../components/mockups/yuvi/components/IntegrationHubView.tsx"),
   "./components/mockups/yuvi/components/KnowledgeBaseView.tsx": () => import("../components/mockups/yuvi/components/KnowledgeBaseView.tsx"),
   "./components/mockups/yuvi/components/LeadDetailModal.tsx": () => import("../components/mockups/yuvi/components/LeadDetailModal.tsx"),
   "./components/mockups/yuvi/components/LeadsView.tsx": () => import("../components/mockups/yuvi/components/LeadsView.tsx"),

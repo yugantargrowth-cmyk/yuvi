@@ -12,6 +12,8 @@ import { speakText, isSpeechRecognitionSupported, isSpeechSynthesisSupported, ge
 import { EMPLOYEES } from "../lib/execution/taskSystem";
 import type { NormalizedLead, EmployeeId } from "../lib/types/sales";
 import { Button, Panel, SettingRow, ViewHeading } from "./ui";
+import { IntegrationHubView } from "./IntegrationHubView";
+import { getActiveWorkspaceId } from "../lib/workspace/workspaceManager";
 import {
   KeyRound, Database, Workflow, Bot, Mic, ShieldCheck,
   RefreshCw, CheckCircle2, XCircle, AlertTriangle, Eye, EyeOff, Save,
@@ -37,6 +39,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   const tabs = [
     { id: "groq", label: "Groq & AI Models", icon: KeyRound },
+    { id: "integrations", label: "Integration Hub", icon: Layers },
     { id: "supabase", label: "Supabase Database", icon: Database },
     { id: "activepieces", label: "Activepieces Runtime", icon: Workflow },
     { id: "workforce", label: "AI Workforce (7 Agents)", icon: Bot },
@@ -440,6 +443,11 @@ export function SettingsView({
                 </div>
               )}
             </div>
+          )}
+
+          {/* TAB 1B: INTEGRATION HUB */}
+          {activeTab === "integrations" && (
+            <IntegrationHubView scope="tenant" tenantId={getActiveWorkspaceId()} notify={notify} />
           )}
 
           {/* TAB 2: SUPABASE */}
